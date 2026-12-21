@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>내 규정 관리</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, "Malgun Gothic", sans-serif;
+      background: #f4f5f7; color: #1f2328;
+    }
+    .wrap { max-width: 760px; margin: 40px auto; padding: 0 16px; }
+    h1 { font-size: 22px; margin: 0 0 20px; }
+    .card {
+      background: #fff; border: 1px solid #e3e5e8; border-radius: 10px;
+      padding: 20px; margin-bottom: 16px;
+    }
+    label { display: block; font-size: 13px; color: #57606a; margin: 12px 0 4px; }
+    input, textarea {
+      width: 100%; padding: 9px 10px; font: inherit; font-size: 14px;
+      border: 1px solid #d0d7de; border-radius: 6px;
+    }
+    textarea { min-height: 80px; resize: vertical; }
+    button {
+      padding: 8px 14px; font: inherit; font-size: 14px; border-radius: 6px;
+      border: 1px solid #d0d7de; background: #fff; cursor: pointer;
+    }
+    button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+    button:disabled { opacity: .6; cursor: default; }
+    .row { display: flex; gap: 8px; margin-top: 14px; align-items: center; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+    .topbar h1 { margin: 0; }
+    .who { font-size: 13px; color: #57606a; }
+    .badge {
+      display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px;
+      background: #ddf4ff; color: #0969da; margin-bottom: 6px;
+    }
+    .rule-title { font-size: 16px; font-weight: 600; margin: 0 0 6px; }
+    .rule-content { margin: 0; line-height: 1.6; white-space: pre-wrap; }
+    .msg { font-size: 13px; margin-top: 10px; min-height: 18px; }
+    .msg.error { color: #cf222e; }
+    .msg.ok { color: #1a7f37; }
+    .empty { color: #57606a; text-align: center; padding: 30px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+
+    <!-- 로그인 화면 -->
+    <section id="login-view" class="hidden">
+      <h1>내 규정 관리</h1>
+      <form id="login-form" class="card">
+        <label for="email">이메일</label>
+        <input id="email" type="email" autocomplete="username" required />
+        <label for="password">비밀번호</label>
+        <input id="password" type="password" autocomplete="current-password" required />
+        <div class="row">
+          <button class="primary" type="submit" id="login-btn">로그인</button>
+        </div>
+        <div id="login-msg" class="msg"></div>
+      </form>
+    </section>
+
+    <!-- 규정 목록 화면 -->
+    <section id="app-view" class="hidden">
+      <div class="topbar">
+        <h1>내 규정</h1>
+        <div>
+          <span id="who" class="who"></span>
+          <button id="logout-btn" type="button">로그아웃</button>
+        </div>
+      </div>
+      <div id="list"></div>
+    </section>
+
+  </div>
+
+  <script type="module">
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+    const SUPABASE_URL = 'https://seoiijjwxgctrnvqsjmq.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_5ud7d-LRpMNx9A6tb9Gahw_qWsqWP5f';
+    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const $ = (id) => document.getElementById(id);
+
+    function setMsg(el, text, type = '') {
+      el.textContent = text;
+      el.className = 'msg' + (type ? ' ' + type : '');
+    }
+
+    // ---------- 로그인 / 로그아웃 ----------
+    $('login-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('login-btn');
+      btn.disabled = true;
+      setMsg($('login-msg'), '로그인 중...');
+      const { error } = await supabase.auth.signInWithPassword({
+        email: $('email').value.trim(),
+        password: $('password').value,
+      });
+      btn.disabled = false;
+      if (error) setMsg($('login-msg'), '로그인 실패: ' + error.message, 'error');
+      else setMsg($('login-msg'), '');
+    });
+
+    $('logout-btn').addEventListener('click', () => supabase.auth.signOut());
+
+    supabase.auth.onAuthStateChange((_event, session) => render(session));
+
+    async function render(session) {
+      if (!session) {
+        $('app-view').classList.add('hidden');
+        $('login-view').classList.remove('hidden');
+        return;
+      }
+      $('login-view').classList.add('hidden');
+      $('app-view').classList.remove('hidden');
+      $('who').textContent = session.user.email + ' ';
+      // onAuthStateChange 콜백 안에서 바로 await 하면 교착이 생길 수 있어 다음 틱으로 미룸
+      setTimeout(loadRules, 0);
+    }
+
+    // ---------- 규정 조회 ----------
+    // RLS 정책 때문에 로그인한 사용자에게 배정된 규정만 돌아옴
+    async function loadRules() {
+      const list = $('list');
+      list.innerHTML = '<div class="card empty">불러오는 중...</div>';
+
+      const { data, error } = await supabase
+        .from('data')
+        .select('id, category, title, content')
+        .order('id');
+
+      list.innerHTML = '';
+      if (error) {
+        list.innerHTML = '<div class="card empty"></div>';
+        list.firstChild.textContent = '불러오기 실패: ' + error.message;
+        return;
+      }
+      if (!data.length) {
+        list.innerHTML = '<div class="card empty">배정된 규정이 없습니다.</div>';
+        return;
+      }
+      data.forEach((rule) => list.appendChild(ruleCard(rule)));
+    }
+
+    // ---------- 규정 카드 (보기 / 수정) ----------
+    function ruleCard(rule) {
+      const card = document.createElement('div');
+      card.className = 'card';
+
+      const showView = () => {
+        card.innerHTML = `
+          <span class="badge"></span>
+          <p class="rule-title"></p>
+          <p class="rule-content"></p>
+          <div class="row"><button type="button">수정</button></div>
+          <div class="msg"></div>`;
+        card.querySelector('.badge').textContent = rule.category;
+        card.querySelector('.rule-title').textContent = rule.title;
+        card.querySelector('.rule-content').textContent = rule.content ?? '';
+        card.querySelector('button').onclick = showEdit;
+      };
+
+      const showEdit = () => {
+        card.innerHTML = `
+          <span class="badge"></span>
+          <label>제목</label>
+          <input class="f-title" />
+          <label>내용</label>
+          <textarea class="f-content"></textarea>
+          <div class="row">
+            <button type="button" class="primary save">저장</button>
+            <button type="button" class="cancel">취소</button>
+          </div>
+          <div class="msg"></div>`;
+        card.querySelector('.badge').textContent = rule.category;
+        card.querySelector('.f-title').value = rule.title;
+        card.querySelector('.f-content').value = rule.content ?? '';
+        card.querySelector('.cancel').onclick = showView;
+        card.querySelector('.save').onclick = save;
+      };
+
+      const save = async () => {
+        const title = card.querySelector('.f-title').value.trim();
+        const content = card.querySelector('.f-content').value;
+        const msg = card.querySelector('.msg');
+        if (!title) return setMsg(msg, '제목을 입력하세요.', 'error');
+
+        const btn = card.querySelector('.save');
+        btn.disabled = true;
+        setMsg(msg, '저장 중...');
+
+        const { data, error } = await supabase
+          .from('data')
+          .update({ title, content })
+          .eq('id', rule.id)
+          .select('id, category, title, content');
+
+        btn.disabled = false;
+        if (error) return setMsg(msg, '저장 실패: ' + error.message, 'error');
+        if (!data.length) return setMsg(msg, '수정 권한이 없습니다.', 'error');
+
+        Object.assign(rule, data[0]);
+        showView();
+        setMsg(card.querySelector('.msg'), '저장되었습니다.', 'ok');
+      };
+
+      showView();
+      return card;
+    }
+  </script>
+</body>
+</html>
